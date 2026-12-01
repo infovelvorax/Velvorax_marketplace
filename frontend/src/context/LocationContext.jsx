@@ -1,6 +1,15 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { locationService } from '../services/api/location.service';
 import { COUNTRY_CURRENCY_MAP, formatListingPrice } from '../utils/formatters';
+import {
+  INDIA_STATES_DISTRICTS,
+  getDistrictsForState,
+  getDistrictForCity,
+  normalizeIndianState,
+  slugify
+} from '../constants/indiaDistricts';
+import { getCitiesForState } from '../constants/indiaCities';
+import { LOCATION_CATALOGUES } from '../constants/locationCatalogues';
 
 export const DEFAULT_WORLDWIDE_LOCATIONS = [
   {
@@ -380,6 +389,119 @@ export const DEFAULT_WORLDWIDE_LOCATIONS = [
   }
 ];
 
+// ---------------------------------------------------------------------------
+// Enrich the built-in India entry: every state/UT gets its districts, and the few
+// cities we ship are tagged with their district. States that had no cities yet are
+// added with an empty city list (the UI falls back to free-text city entry).
+// ---------------------------------------------------------------------------
+// Merge the district-based city / local-area catalogue into a region's existing cities.
+const mergeCatalogueCities = (stateName, existing = []) => {
+  const cities = existing.map(c => ({ ...c }));
+  getCitiesForState(stateName).forEach(add => {
+    const found = cities.find(c => c.name.toLowerCase() === add.name.toLowerCase());
+    if (found) {
+      if (!found.district) found.district = add.district;
+      const have = new Set((found.localAreas || []).map(a => a.name.toLowerCase()));
+      found.localAreas = [
+        ...(found.localAreas || []),
+        ...add.localAreas.filter(a => !have.has(a.name.toLowerCase()))
+      ];
+    } else {
+      cities.push(add);
+    }
+  });
+  return cities;
+};
+
+const withIndiaDistricts = (locations) =>
+  locations.map((country) => {
+    if (country.countryName !== 'India') return country;
+
+    const regions = (country.regions || []).map((region) => ({
+      ...region,
+      districts: region.districts?.length ? region.districts : getDistrictsForState(region.name, 'India'),
+      cities: mergeCatalogueCities(
+        region.name,
+        (region.cities || []).map((city) => ({
+          ...city,
+          district: city.district || getDistrictForCity(city.name)
+        }))
+      )
+    }));
+
+    const covered = new Set(regions.map((r) => normalizeIndianState(r.name)));
+    Object.keys(INDIA_STATES_DISTRICTS).forEach((stateName) => {
+      if (covered.has(stateName)) return;
+      regions.push({
+        name: stateName,
+        slug: slugify(stateName),
+        districts: getDistrictsForState(stateName, 'India'),
+        cities: mergeCatalogueCities(stateName, [])
+      });
+    });
+
+    regions.sort((a, b) => a.name.localeCompare(b.name));
+    return { ...country, regions };
+  });
+
+// Merge a full catalogue (all regions, cities, local areas) into one country's entry.
+const withCatalogue = (locations, countryCode, regionNames, getCities) =>
+  locations.map((country) => {
+    if (country.countryCode !== countryCode) return country;
+
+    const mergeCities = (existing = [], additions = []) => {
+      const cities = existing.map((c) => ({ ...c }));
+      additions.forEach((add) => {
+        const found = cities.find((c) => c.name.toLowerCase() === add.name.toLowerCase());
+        if (found) {
+          const have = new Set((found.localAreas || []).map((a) => a.name.toLowerCase()));
+          found.localAreas = [
+            ...(found.localAreas || []),
+            ...add.localAreas.filter((a) => !have.has(a.name.toLowerCase()))
+          ];
+        } else {
+          cities.push(add);
+        }
+      });
+      return cities;
+    };
+
+    const regions = (country.regions || []).map((r) => ({
+      ...r,
+      cities: mergeCities(r.cities, getCities(r.name))
+    }));
+    const covered = new Set(regions.map((r) => r.name));
+    regionNames.forEach((name) => {
+      if (covered.has(name)) return;
+      regions.push({ name, slug: slugify(name), cities: getCities(name) });
+    });
+    regions.sort((a, b) => a.name.localeCompare(b.name));
+    return { ...country, regions };
+  });
+
+// Applies every country listed in constants/locationCatalogues.js
+const withAllCatalogues = (locations) =>
+  LOCATION_CATALOGUES.reduce(
+    (acc, c) => withCatalogue(acc, c.countryCode, c.regionNames, c.getCities),
+    locations
+  );
+
+DEFAULT_WORLDWIDE_LOCATIONS.splice(
+  0,
+  DEFAULT_WORLDWIDE_LOCATIONS.length,
+  ...withAllCatalogues(withIndiaDistricts(DEFAULT_WORLDWIDE_LOCATIONS))
+);
+
+// When the server answers, it REPLACES the built-in list. Merge it with the built-in
+// catalogue so server countries still get India's districts and every country's full
+// catalogue, and built-in countries the server does not have are kept.
+const mergeWithBuiltIn = (apiLocations) => {
+  const enriched = withAllCatalogues(withIndiaDistricts(apiLocations));
+  const have = new Set(enriched.map((c) => c.countryCode));
+  const missing = DEFAULT_WORLDWIDE_LOCATIONS.filter((c) => !have.has(c.countryCode));
+  return [...enriched, ...missing];
+};
+
 export const DEFAULT_POPULAR_CITIES = [
   { cityName: 'Dubai', name: 'Dubai', city: 'Dubai', countryName: 'United Arab Emirates', country: 'United Arab Emirates', countryCode: 'AE', regionName: 'Dubai', region: 'Dubai', currency: 'AED', currencySymbol: 'AED' },
   { cityName: 'London', name: 'London', city: 'London', countryName: 'United Kingdom', country: 'United Kingdom', countryCode: 'GB', regionName: 'England', region: 'England', currency: 'GBP', currencySymbol: '£' },
@@ -399,6 +521,7 @@ const DEFAULT_LOCATION = {
   country: '',
   countryCode: '',
   region: '',
+  district: '',
   city: '',
   localArea: '',
   currency: 'USD',
@@ -412,6 +535,7 @@ export const LocationContext = createContext({
   setLocation: () => {},
   setCountry: () => {},
   setRegion: () => {},
+  setDistrict: () => {},
   setCity: () => {},
   setLocalArea: () => {},
   clearLocation: () => {},
@@ -445,7 +569,7 @@ export const LocationProvider = ({ children }) => {
         const popCities = Array.isArray(popCitiesRes) ? popCitiesRes : (Array.isArray(popCitiesRes?.data) ? popCitiesRes.data : []);
         if (isMounted) {
           if (locs.length > 0) {
-            setLocations(locs);
+            setLocations(mergeWithBuiltIn(locs));
           }
           if (popCities.length > 0) {
             setPopularCities(popCities);
@@ -496,6 +620,7 @@ export const LocationProvider = ({ children }) => {
       currency,
       currencySymbol,
       region: '',     // Reset state / province
+      district: '',   // Reset district
       city: '',       // Reset city
       localArea: ''   // Reset local area
     };
@@ -505,7 +630,16 @@ export const LocationProvider = ({ children }) => {
   const setRegion = (regionName) => {
     setLocation({
       region: regionName || '',
+      district: '',   // Reset district (districts belong to a state)
       city: '',       // Reset city
+      localArea: ''   // Reset local area
+    });
+  };
+
+  const setDistrict = (districtName) => {
+    setLocation({
+      district: districtName || '',
+      city: '',       // Reset city (cities are narrowed by district)
       localArea: ''   // Reset local area
     });
   };
@@ -526,6 +660,7 @@ export const LocationProvider = ({ children }) => {
       currency,
       currencySymbol,
       region: regionName !== undefined ? regionName : (selectedLocation.region || ''),
+      district: getDistrictForCity(cityName) || (regionName !== undefined && regionName !== selectedLocation.region ? '' : (selectedLocation.district || '')),
       city: cityName || '',
       localArea: ''   // Reset local area
     };
@@ -541,6 +676,7 @@ export const LocationProvider = ({ children }) => {
       country: 'India',
       countryCode: 'IN',
       region: '',
+      district: '',
       city: '',
       localArea: '',
       currency: 'INR',
@@ -563,6 +699,7 @@ export const LocationProvider = ({ children }) => {
       country: userLoc.country,
       countryCode: userLoc.countryCode || (currency === 'INR' ? 'IN' : 'US'),
       region: userLoc.state || userLoc.region || '',
+      district: userLoc.district || '',
       city: userLoc.city || '',
       localArea: userLoc.localArea || '',
       currency,
@@ -591,6 +728,7 @@ export const LocationProvider = ({ children }) => {
         setLocation,
         setCountry,
         setRegion,
+        setDistrict,
         setCity,
         setLocalArea,
         clearLocation,

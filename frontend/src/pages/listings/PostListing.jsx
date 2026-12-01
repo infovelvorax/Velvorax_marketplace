@@ -17,6 +17,11 @@ import { formatListingPrice } from '../../utils/formatters';
 import { ROUTES } from '../../constants';
 import { normalizeCategoryId } from '../../constants/categories';
 import { cn } from '../../utils';
+import UseMyLocationButton from '../../components/common/UseMyLocationButton/UseMyLocationButton';
+import { useDistrictPlaces } from '../../hooks/useDistrictPlaces';
+import { mergeCities } from '../../utils/districtPlaces';
+import { getCitiesForState } from '../../constants/indiaCities';
+import { INDIA_STATE_NAMES, getDistrictsForState, normalizeIndianState, getDistrictForCity } from '../../constants/indiaDistricts';
 
 const CITY_COORDS = {
   'Bengaluru': { lat: 12.9716, lng: 77.5946, region: 'Karnataka', country: 'India' },
@@ -86,6 +91,7 @@ export function PostListing() {
     negotiable: true,
     country: selectedLocation?.country || 'India',
     region: selectedLocation?.region || 'Karnataka',
+    district: selectedLocation?.district || '',
     city: selectedLocation?.city || 'Bengaluru',
     localArea: '',
     address: '',
@@ -183,6 +189,18 @@ export function PostListing() {
     }
   });
 
+  // Suggestions for City / Local Area from the chosen state + district
+  // (hand-written city catalogue + official sub-districts and villages)
+  const { subDistricts: placeSubDistricts, towns: placeTowns } = useDistrictPlaces(formData.region, formData.district);
+  const citySuggestions = mergeCities(
+    getCitiesForState(formData.region).filter(c => !formData.district || c.district === formData.district),
+    placeSubDistricts,
+    placeTowns
+  );
+  const areaSuggestions =
+    (citySuggestions.find(c => c.name.toLowerCase() === (formData.city || '').trim().toLowerCase())?.localAreas) || [];
+
+
   const [mediaList, setMediaList] = useState([]);
 
   const activeSector = SECTORS.find(s => s.slug === formData.categorySlug) || SECTORS[0];
@@ -237,6 +255,7 @@ export function PostListing() {
             negotiable: listing.negotiable ?? true,
             country: listing.location?.country || prev.country,
             region: listing.location?.region || prev.region,
+            district: listing.location?.district || prev.district,
             city: listing.location?.city || prev.city,
             localArea: listing.location?.localArea || prev.localArea,
             address: listing.location?.address || prev.address,
@@ -388,6 +407,7 @@ export function PostListing() {
         location: {
           country: formData.country,
           region: formData.region,
+          district: formData.district || '',
           city: formData.city,
           localArea: formData.localArea,
           landmark: formData.landmark || '',
@@ -1044,19 +1064,88 @@ export function PostListing() {
           {/* ============================================================ */}
           {step === 4 && (
             <div className="space-y-3 sm:space-y-4">
+              <UseMyLocationButton
+                label="Use my current location for this listing"
+                onDetected={(loc) =>
+                  setFormData(prev => ({
+                    ...prev,
+                    country: loc.country || prev.country,
+                    region: loc.state || prev.region,
+                    district: loc.district || '',
+                    city: loc.city || prev.city,
+                    localArea: loc.localArea || '',
+                    latitude: loc.latitude,
+                    longitude: loc.longitude
+                  }))
+                }
+              />
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 sm:gap-3">
+                <div>
+                  <label className="block text-xs uppercase font-bold text-[var(--text-secondary)] mb-1.5">State *</label>
+                  {(formData.country || 'India').toLowerCase() === 'india' ? (
+                    <select
+                      value={normalizeIndianState(formData.region) || formData.region}
+                      onChange={(e) => setFormData(prev => ({ ...prev, region: e.target.value, district: '' }))}
+                      className="w-full bg-[var(--bg-surface)] border border-[var(--border-primary)] rounded-xl px-3.5 py-2.5 text-xs text-[var(--text-primary)] font-bold min-h-[42px] cursor-pointer"
+                    >
+                      <option value="">Select state...</option>
+                      {INDIA_STATE_NAMES.map(st => (
+                        <option key={st} value={st}>{st}</option>
+                      ))}
+                      {formData.region && !normalizeIndianState(formData.region) && (
+                        <option value={formData.region}>{formData.region}</option>
+                      )}
+                    </select>
+                  ) : (
+                    <input
+                      type="text"
+                      placeholder="State / Province"
+                      value={formData.region}
+                      onChange={(e) => setFormData(prev => ({ ...prev, region: e.target.value, district: '' }))}
+                      className="w-full bg-[var(--bg-surface)] border border-[var(--border-primary)] rounded-xl px-3.5 py-2.5 text-xs text-[var(--text-primary)] font-bold min-h-[42px]"
+                    />
+                  )}
+                </div>
+
+                <div>
+                  <label className="block text-xs uppercase font-bold text-[var(--text-secondary)] mb-1.5">District</label>
+                  {getDistrictsForState(formData.region, formData.country || 'India').length > 0 ? (
+                    <select
+                      value={formData.district || ''}
+                      onChange={(e) => setFormData(prev => ({ ...prev, district: e.target.value }))}
+                      className="w-full bg-[var(--bg-surface)] border border-[var(--border-primary)] rounded-xl px-3.5 py-2.5 text-xs text-[var(--text-primary)] font-bold min-h-[42px] cursor-pointer"
+                    >
+                      <option value="">Select district...</option>
+                      {getDistrictsForState(formData.region, formData.country || 'India').map(d => (
+                        <option key={d.slug} value={d.name}>{d.name}</option>
+                      ))}
+                    </select>
+                  ) : (
+                    <input
+                      type="text"
+                      placeholder="District"
+                      value={formData.district || ''}
+                      onChange={(e) => setFormData(prev => ({ ...prev, district: e.target.value }))}
+                      className="w-full bg-[var(--bg-surface)] border border-[var(--border-primary)] rounded-xl px-3.5 py-2.5 text-xs text-[var(--text-primary)] font-bold min-h-[42px]"
+                    />
+                  )}
+                </div>
+
                 <div>
                   <label className="block text-xs uppercase font-bold text-[var(--text-secondary)] mb-1.5">City *</label>
                   <input
                     type="text"
                     placeholder="e.g. Bengaluru, Mumbai, Delhi"
+                    list="city-suggestions"
                     value={formData.city}
                     onChange={(e) => {
                       const val = e.target.value;
                       const preset = CITY_COORDS[val];
+                      const linkedDistrict = getDistrictForCity(val);
                       setFormData(prev => ({
                         ...prev,
                         city: val,
+                        ...(linkedDistrict && !prev.district ? { district: linkedDistrict } : {}),
                         ...(preset ? { latitude: preset.lat, longitude: preset.lng } : {})
                       }));
                     }}
@@ -1069,11 +1158,18 @@ export function PostListing() {
                   <input
                     type="text"
                     placeholder="e.g. Indiranagar, HSR Layout"
+                    list="area-suggestions"
                     value={formData.localArea}
                     onChange={(e) => setFormData(prev => ({ ...prev, localArea: e.target.value }))}
                     className="w-full bg-[var(--bg-surface)] border border-[var(--border-primary)] rounded-xl px-3.5 py-2.5 text-xs text-[var(--text-primary)] min-h-[42px]"
                   />
                 </div>
+                <datalist id="city-suggestions">
+                  {citySuggestions.map(c => <option key={c.slug || c.name} value={c.name} />)}
+                </datalist>
+                <datalist id="area-suggestions">
+                  {areaSuggestions.slice(0, 500).map(a => <option key={a.slug || a.name} value={a.name} />)}
+                </datalist>
               </div>
 
               {/* Map Preview */}
@@ -1082,6 +1178,7 @@ export function PostListing() {
                   location={{
                     country: formData.country,
                     region: formData.region,
+                    district: formData.district,
                     city: formData.city,
                     localArea: formData.localArea,
                     landmark: formData.landmark,

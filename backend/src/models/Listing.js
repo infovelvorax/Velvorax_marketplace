@@ -33,6 +33,7 @@ const listingSchema = new mongoose.Schema({
   location: {
     country: { type: String, default: 'India', index: true },
     region: { type: String, default: '', index: true },
+    district: { type: String, default: '', index: true },
     city: { type: String, default: '', index: true },
     localArea: { type: String, default: '' },
     landmark: { type: String, default: '' },
@@ -137,6 +138,7 @@ listingSchema.index({ status: 1, categorySlug: 1, createdAt: -1 });
 listingSchema.index({ status: 1, price: 1, createdAt: -1 });
 listingSchema.index({ status: 1, 'location.city': 1, createdAt: -1 });
 listingSchema.index({ status: 1, 'location.country': 1, 'location.region': 1, 'location.city': 1 });
+listingSchema.index({ status: 1, 'location.region': 1, 'location.district': 1, createdAt: -1 });
 listingSchema.index({ status: 1, listingType: 1, condition: 1 });
 listingSchema.index({ status: 1, featured: -1, createdAt: -1 });
 

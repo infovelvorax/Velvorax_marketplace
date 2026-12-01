@@ -89,6 +89,7 @@ const userSchema = new mongoose.Schema({
     countryCode: { type: String, default: 'IN' },
     state: { type: String, default: '' },
     region: { type: String, default: '' },
+    district: { type: String, default: '' },
     city: { type: String, default: '' },
     localArea: { type: String, default: '' },
   },

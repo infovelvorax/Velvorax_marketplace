@@ -3,6 +3,7 @@ import { useAuth } from '../../hooks/useAuth';
 import { authService } from '../../services/api/auth.service';
 import { useToast } from '../../hooks/useToast';
 import { Link } from 'react-router-dom';
+import { INDIA_STATE_NAMES, getDistrictsForState, normalizeIndianState } from '../../constants/indiaDistricts';
 
 export function Profile() {
   const { user, updateUser } = useAuth();
@@ -16,6 +17,7 @@ export function Profile() {
     phone: '',
     country: 'India',
     region: '',
+    district: '',
     city: '',
     localArea: '',
     bio: '',
@@ -34,6 +36,14 @@ export function Profile() {
 
   const [submitting, setSubmitting] = useState(false);
 
+  const isIndia = (formData.country || '').trim().toLowerCase() === 'india';
+  const districtOptions = isIndia ? getDistrictsForState(formData.region, 'India') : [];
+  const inputCls = 'w-full px-4 py-3 bg-[var(--bg-secondary)] border border-[var(--border-primary)] rounded-xl text-sm font-medium text-[var(--text-primary)] focus:outline-none focus:border-[var(--button-primary)] transition-colors';
+
+  // Changing the state clears the district, since districts belong to a state.
+  const handleStateChange = (value) =>
+    setFormData(prev => ({ ...prev, region: value, district: '' }));
+
   useEffect(() => {
     if (user) {
       setFormData({
@@ -42,6 +52,7 @@ export function Profile() {
         phone: user.phone || '',
         country: user.location?.country || 'India',
         region: user.location?.region || '',
+        district: user.location?.district || '',
         city: user.location?.city || '',
         localArea: user.location?.localArea || '',
         bio: user.bio || '',
@@ -70,6 +81,8 @@ export function Profile() {
         location: {
           country: formData.country.trim(),
           region: formData.region.trim(),
+          state: formData.region.trim(),
+          district: formData.district.trim(),
           city: formData.city.trim(),
           localArea: formData.localArea.trim()
         },
@@ -240,13 +253,55 @@ export function Profile() {
               <label className="text-xs font-bold text-[var(--text-secondary)] block">
                 State / Region
               </label>
-              <input
-                type="text"
-                placeholder="Karnataka"
-                value={formData.region}
-                onChange={(e) => setFormData(prev => ({ ...prev, region: e.target.value }))}
-                className="w-full px-4 py-3 bg-[var(--bg-secondary)] border border-[var(--border-primary)] rounded-xl text-sm font-medium text-[var(--text-primary)] focus:outline-none focus:border-[var(--button-primary)] transition-colors"
-              />
+              {isIndia ? (
+                <select
+                  value={normalizeIndianState(formData.region) || formData.region}
+                  onChange={(e) => handleStateChange(e.target.value)}
+                  className={inputCls + ' cursor-pointer'}
+                >
+                  <option value="">Select state...</option>
+                  {INDIA_STATE_NAMES.map(st => (
+                    <option key={st} value={st}>{st}</option>
+                  ))}
+                  {formData.region && !normalizeIndianState(formData.region) && (
+                    <option value={formData.region}>{formData.region}</option>
+                  )}
+                </select>
+              ) : (
+                <input
+                  type="text"
+                  placeholder="State / Province"
+                  value={formData.region}
+                  onChange={(e) => handleStateChange(e.target.value)}
+                  className={inputCls}
+                />
+              )}
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-xs font-bold text-[var(--text-secondary)] block">
+                District
+              </label>
+              {districtOptions.length > 0 ? (
+                <select
+                  value={formData.district}
+                  onChange={(e) => setFormData(prev => ({ ...prev, district: e.target.value }))}
+                  className={inputCls + ' cursor-pointer'}
+                >
+                  <option value="">Select district...</option>
+                  {districtOptions.map(d => (
+                    <option key={d.slug} value={d.name}>{d.name}</option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  type="text"
+                  placeholder="District"
+                  value={formData.district}
+                  onChange={(e) => setFormData(prev => ({ ...prev, district: e.target.value }))}
+                  className={inputCls}
+                />
+              )}
             </div>
 
             <div className="space-y-1.5">

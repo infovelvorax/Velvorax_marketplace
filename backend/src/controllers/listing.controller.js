@@ -20,6 +20,7 @@ export const getListings = async (req, res) => {
       country,
       region,
       state,
+      district,
       city,
       localArea,
       minPrice,
@@ -70,6 +71,7 @@ export const getListings = async (req, res) => {
         { subcategoryName: r },
         { 'location.city': r },
         { 'location.region': r },
+        { 'location.district': r },
         { 'location.localArea': r },
         { 'location.landmark': r },
         { 'details.brand': r },
@@ -188,6 +190,9 @@ export const getListings = async (req, res) => {
     const regionVal = region || state;
     if (regionVal && regionVal !== 'all') {
       query['location.region'] = { $regex: `^${escapeRegex(regionVal)}$`, $options: 'i' };
+    }
+    if (district && district !== 'all') {
+      query['location.district'] = { $regex: `^${escapeRegex(district)}$`, $options: 'i' };
     }
     if (city && city !== 'all') {
       query['location.city'] = { $regex: `^${escapeRegex(city)}$`, $options: 'i' };

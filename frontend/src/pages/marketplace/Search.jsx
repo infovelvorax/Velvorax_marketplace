@@ -28,6 +28,7 @@ export const Search = () => {
   const listingTypeParam = searchParams.get('listingType') || '';
   const countryParam = searchParams.get('country') || '';
   const regionParam = searchParams.get('region') || searchParams.get('state') || '';
+  const districtParam = searchParams.get('district') || '';
   const cityParam = searchParams.get('city') || '';
   const localAreaParam = searchParams.get('localArea') || '';
   const minPriceParam = searchParams.get('minPrice') || '';
@@ -129,6 +130,7 @@ export const Search = () => {
           listingType: listingTypeParam || undefined,
           country: countryParam || undefined,
           region: regionParam || undefined,
+          district: districtParam || undefined,
           city: cityParam || undefined,
           localArea: localAreaParam || undefined,
           minPrice: minPriceParam || undefined,
@@ -195,6 +197,7 @@ export const Search = () => {
     listingTypeParam,
     countryParam,
     regionParam,
+    districtParam,
     cityParam,
     localAreaParam,
     minPriceParam,

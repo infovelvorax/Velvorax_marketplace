@@ -88,6 +88,8 @@ export function SearchBar({ compact = false, className, onSearch }) {
     if (finalKeyword.trim()) params.set('q', finalKeyword.trim());
     if (category) params.set('category', category);
     if (selectedLocation?.country) params.set('country', selectedLocation.country);
+    if (selectedLocation?.region) params.set('region', selectedLocation.region);
+    if (selectedLocation?.district) params.set('district', selectedLocation.district);
     if (selectedLocation?.city) params.set('city', selectedLocation.city);
 
     setShowSuggestions(false);
