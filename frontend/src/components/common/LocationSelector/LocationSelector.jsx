@@ -2,6 +2,10 @@ import './LocationSelector.css';
 import React, { useState, useEffect, useRef } from 'react';
 import { useLocationContext } from '../../../context/LocationContext';
 import { cn } from '../../../utils';
+import { getDistrictForCity, normalizeIndianState } from '../../../constants/indiaDistricts';
+import UseMyLocationButton from '../UseMyLocationButton/UseMyLocationButton';
+import { useDistrictPlaces } from '../../../hooks/useDistrictPlaces';
+import { mergeCities } from '../../../utils/districtPlaces';
 
 export function LocationSelector({ isOpen, onClose, onSelect, title = "Select Global Location" }) {
   const { 
@@ -17,6 +21,7 @@ export function LocationSelector({ isOpen, onClose, onSelect, title = "Select Gl
   // Local hierarchical selection state before applying
   const [tempCountry, setTempCountry] = useState(selectedLocation.country || 'India');
   const [tempRegion, setTempRegion] = useState(selectedLocation.region || '');
+  const [tempDistrict, setTempDistrict] = useState(selectedLocation.district || '');
   const [tempCity, setTempCity] = useState(selectedLocation.city || '');
   const [tempLocalArea, setTempLocalArea] = useState(selectedLocation.localArea || '');
 
@@ -27,6 +32,7 @@ export function LocationSelector({ isOpen, onClose, onSelect, title = "Select Gl
     if (isOpen) {
       setTempCountry(selectedLocation.country || (locations[0]?.countryName || 'India'));
       setTempRegion(selectedLocation.region || '');
+      setTempDistrict(selectedLocation.district || '');
       setTempCity(selectedLocation.city || '');
       setTempLocalArea(selectedLocation.localArea || '');
       setSearchQuery('');
@@ -43,13 +49,23 @@ export function LocationSelector({ isOpen, onClose, onSelect, title = "Select Gl
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, onClose]);
 
-  if (!isOpen) return null;
-
   // Selected Country Object & Options
   const currentCountryObj = locations.find(l => l.countryName === tempCountry) || locations[0];
   const availableRegions = currentCountryObj?.regions || [];
   const currentRegionObj = availableRegions.find(r => r.name === tempRegion);
-  const availableCities = currentRegionObj?.cities || [];
+  const availableDistricts = currentRegionObj?.districts || [];
+  // Once a district is chosen, only show the cities that belong to it (cities with no district tag stay visible).
+  const allRegionCities = currentRegionObj?.cities || [];
+  const catalogueCities = tempDistrict
+    ? allRegionCities.filter(c => !c.district || c.district === tempDistrict)
+    : allRegionCities;
+  // Official sub-districts + villages for the chosen district (loaded on demand)
+  const { subDistricts, towns, loading: placesLoading } = useDistrictPlaces(tempRegion, tempDistrict);
+
+  // IMPORTANT: this early return must stay BELOW every hook call (React "rules of hooks")
+  if (!isOpen) return null;
+
+  const availableCities = tempDistrict ? mergeCities(catalogueCities, subDistricts, towns) : catalogueCities;
   const currentCityObj = availableCities.find(c => c.name === tempCity);
   const availableLocalAreas = currentCityObj?.localAreas || [];
 
@@ -87,6 +103,7 @@ export function LocationSelector({ isOpen, onClose, onSelect, title = "Select Gl
     const firstRegion = countryObj?.regions?.[0]?.name || '';
     const firstCity = countryObj?.regions?.[0]?.cities?.[0]?.name || '';
     setTempRegion(firstRegion);
+    setTempDistrict('');
     setTempCity(firstCity);
     setTempLocalArea('');
   };
@@ -96,13 +113,52 @@ export function LocationSelector({ isOpen, onClose, onSelect, title = "Select Gl
     setTempRegion(regionName);
     const regionObj = availableRegions.find(r => r.name === regionName);
     const firstCity = regionObj?.cities?.[0]?.name || '';
+    setTempDistrict('');
     setTempCity(firstCity);
+    setTempLocalArea('');
+  };
+
+  // Fill every level from a detected GPS location
+  const handleDetectedLocation = (loc) => {
+    const countryObj = locations.find(l => l.countryName.toLowerCase() === (loc.country || '').toLowerCase());
+    if (!countryObj) {
+      // Country we have no catalogue for: use the Custom entry fields
+      setTempCountry(loc.country || tempCountry);
+      setTempRegion(loc.state || '');
+      setTempDistrict(loc.district || '');
+      setTempCity(loc.city || '');
+      setTempLocalArea(loc.localArea || '');
+      return;
+    }
+    const wanted = normalizeIndianState(loc.state) || loc.state;
+    const regionObj = (countryObj.regions || []).find(r =>
+      r.name === loc.state || (normalizeIndianState(r.name) || r.name) === wanted
+    );
+    setTempCountry(countryObj.countryName);
+    setTempRegion(regionObj?.name || loc.state || '');
+    setTempDistrict(loc.district || '');
+    setTempCity(loc.city || '');
+    setTempLocalArea(loc.localArea || '');
+  };
+
+  // District change handler (narrows the city list)
+  const handleDistrictChange = (districtName) => {
+    setTempDistrict(districtName);
+    const districtCities = districtName
+      ? allRegionCities.filter(c => !c.district || c.district === districtName)
+      : allRegionCities;
+    setTempCity(districtCities[0]?.name || '');
     setTempLocalArea('');
   };
 
   // City change handler
   const handleCityChange = (cityName) => {
     setTempCity(cityName);
+    const cityObj = availableCities.find(c => c.name === cityName) || allRegionCities.find(c => c.name === cityName);
+    const linkedDistrict = cityObj?.district || getDistrictForCity(cityName);
+    if (linkedDistrict && availableDistricts.some(d => d.name === linkedDistrict)) {
+      setTempDistrict(linkedDistrict);
+    }
     setTempLocalArea('');
   };
 
@@ -114,6 +170,7 @@ export function LocationSelector({ isOpen, onClose, onSelect, title = "Select Gl
       currency: currentCountryObj?.currency || 'INR',
       currencySymbol: currentCountryObj?.currencySymbol || '₹',
       region: tempRegion,
+      district: tempDistrict,
       city: tempCity,
       localArea: tempLocalArea
     };
@@ -134,6 +191,7 @@ export function LocationSelector({ isOpen, onClose, onSelect, title = "Select Gl
       currency: countryObj?.currency || pc?.currency || 'USD',
       currencySymbol: countryObj?.currencySymbol || pc?.currencySymbol || '$',
       region: regionName,
+      district: pc?.districtName || pc?.district || getDistrictForCity(cityName),
       city: cityName,
       localArea: ''
     };
@@ -148,6 +206,7 @@ export function LocationSelector({ isOpen, onClose, onSelect, title = "Select Gl
       country: '',
       countryCode: '',
       region: '',
+      district: '',
       city: '',
       localArea: '',
       currency: 'USD',
@@ -225,7 +284,7 @@ export function LocationSelector({ isOpen, onClose, onSelect, title = "Select Gl
                 : "border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
             )}
           >
-            <span>📍 Custom Country / State / City</span>
+            <span>📍 Custom Country / State / District / City</span>
           </button>
         </div>
 
@@ -326,8 +385,9 @@ export function LocationSelector({ isOpen, onClose, onSelect, title = "Select Gl
           {/* TAB 2: Full 4-Tier Hierarchy */}
           {activeTab === 'hierarchy' && (
             <div className="space-y-4">
+              <UseMyLocationButton onDetected={handleDetectedLocation} />
               <div className="p-3.5 bg-[var(--bg-secondary)] rounded-2xl border border-[var(--border-primary)] text-[13px] text-[var(--text-secondary)]">
-                💡 Select your exact Country, State/Province, City, and Local Area. Changing a parent level automatically updates and resets child options.
+                💡 Select your exact Country, State/Province, District, City, and Local Area. Changing a parent level automatically updates and resets child options.
               </div>
 
               {/* 1. Country */}
@@ -368,30 +428,72 @@ export function LocationSelector({ isOpen, onClose, onSelect, title = "Select Gl
                 </select>
               </div>
 
-              {/* 3. City */}
+              {/* 3. District (depends on the selected state) */}
               <div>
                 <label className="block text-[13px] font-bold text-[var(--text-primary)] mb-1.5">
-                  3. City
+                  3. District <span className="font-normal text-[var(--text-muted)]">(Optional)</span>
                 </label>
-                <select
-                  value={tempCity}
-                  onChange={(e) => handleCityChange(e.target.value)}
-                  disabled={availableCities.length === 0}
-                  className="w-full bg-[var(--bg-secondary)] border border-[var(--border-primary)] rounded-xl px-4 py-3 text-[14px] text-[var(--text-primary)] focus:outline-none focus:border-[var(--button-primary)] font-semibold cursor-pointer disabled:opacity-50"
-                >
-                  <option value="" className="bg-[var(--bg-surface)] text-[var(--text-secondary)]">Select City...</option>
-                  {availableCities.map((city) => (
-                    <option key={city.slug || city.name} value={city.name} className="bg-[var(--bg-surface)] text-[var(--text-primary)]">
-                      {city.name} {city.popular ? '★' : ''}
-                    </option>
-                  ))}
-                </select>
+                {availableDistricts.length > 0 ? (
+                  <select
+                    value={tempDistrict}
+                    onChange={(e) => handleDistrictChange(e.target.value)}
+                    className="w-full bg-[var(--bg-secondary)] border border-[var(--border-primary)] rounded-xl px-4 py-3 text-[14px] text-[var(--text-primary)] focus:outline-none focus:border-[var(--button-primary)] font-semibold cursor-pointer"
+                  >
+                    <option value="" className="bg-[var(--bg-surface)] text-[var(--text-secondary)]">All Districts in {tempRegion || 'State'}</option>
+                    {availableDistricts.map((d) => (
+                      <option key={d.slug || d.name} value={d.name} className="bg-[var(--bg-surface)] text-[var(--text-primary)]">
+                        {d.name}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    type="text"
+                    placeholder={tempRegion ? 'Enter district / county' : 'Select a state first'}
+                    value={tempDistrict}
+                    onChange={(e) => setTempDistrict(e.target.value)}
+                    disabled={!tempRegion}
+                    className="w-full bg-[var(--bg-secondary)] border border-[var(--border-primary)] rounded-xl px-4 py-3 text-[14px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--button-primary)] disabled:opacity-50"
+                  />
+                )}
               </div>
 
-              {/* 4. Local Area (Optional / Neighborhood) */}
+              {/* 4. City */}
               <div>
                 <label className="block text-[13px] font-bold text-[var(--text-primary)] mb-1.5">
-                  4. Local Area / Neighborhood <span className="font-normal text-[var(--text-muted)]">(Optional)</span>
+                  4. City
+                </label>
+                {availableCities.length > 0 ? (
+                  <select
+                    value={tempCity}
+                    onChange={(e) => handleCityChange(e.target.value)}
+                    className="w-full bg-[var(--bg-secondary)] border border-[var(--border-primary)] rounded-xl px-4 py-3 text-[14px] text-[var(--text-primary)] focus:outline-none focus:border-[var(--button-primary)] font-semibold cursor-pointer"
+                  >
+                    <option value="" className="bg-[var(--bg-surface)] text-[var(--text-secondary)]">Select City...</option>
+                    {tempCity && !availableCities.some(c => c.name === tempCity) && (
+                      <option value={tempCity} className="bg-[var(--bg-surface)] text-[var(--text-primary)]">{tempCity}</option>
+                    )}
+                    {availableCities.map((city) => (
+                      <option key={city.slug || city.name} value={city.name} className="bg-[var(--bg-surface)] text-[var(--text-primary)]">
+                        {city.name} {city.popular ? '★' : ''}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    type="text"
+                    placeholder="Enter city / town"
+                    value={tempCity}
+                    onChange={(e) => { setTempCity(e.target.value); setTempLocalArea(''); }}
+                    className="w-full bg-[var(--bg-secondary)] border border-[var(--border-primary)] rounded-xl px-4 py-3 text-[14px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--button-primary)]"
+                  />
+                )}
+              </div>
+
+              {/* 5. Local Area (Optional / Neighborhood) */}
+              <div>
+                <label className="block text-[13px] font-bold text-[var(--text-primary)] mb-1.5">
+                  5. Local Area / Neighborhood <span className="font-normal text-[var(--text-muted)]">(Optional)</span>
                 </label>
                 {availableLocalAreas.length > 0 ? (
                   <select
@@ -400,6 +502,9 @@ export function LocationSelector({ isOpen, onClose, onSelect, title = "Select Gl
                     className="w-full bg-[var(--bg-secondary)] border border-[var(--border-primary)] rounded-xl px-4 py-3 text-[14px] text-[var(--text-primary)] focus:outline-none focus:border-[var(--button-primary)] font-semibold cursor-pointer"
                   >
                     <option value="" className="bg-[var(--bg-surface)] text-[var(--text-secondary)]">All Local Areas in {tempCity || 'City'}</option>
+                    {tempLocalArea && !availableLocalAreas.some(a => a.name === tempLocalArea) && (
+                      <option value={tempLocalArea} className="bg-[var(--bg-surface)] text-[var(--text-primary)]">{tempLocalArea}</option>
+                    )}
                     {availableLocalAreas.map((area) => (
                       <option key={area.slug || area.name} value={area.name} className="bg-[var(--bg-surface)] text-[var(--text-primary)]">
                         {area.name}
@@ -422,7 +527,7 @@ export function LocationSelector({ isOpen, onClose, onSelect, title = "Select Gl
                 <div>
                   <span className="font-bold text-[var(--text-primary)]">Selected Target: </span>
                   <span className="text-[var(--accent)] font-semibold">
-                    {tempCity ? `${tempCity}, ` : ''}{tempRegion ? `${tempRegion}, ` : ''}{tempCountry}
+                    {tempCity ? `${tempCity}, ` : ''}{tempDistrict ? `${tempDistrict} District, ` : ''}{tempRegion ? `${tempRegion}, ` : ''}{tempCountry}
                     {tempLocalArea ? ` (${tempLocalArea})` : ''}
                   </span>
                 </div>

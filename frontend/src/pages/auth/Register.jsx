@@ -1,5 +1,9 @@
 import './Register.css';
 import React, { useState, useEffect } from 'react';
+import UseMyLocationButton from '../../components/common/UseMyLocationButton/UseMyLocationButton';
+import { useDistrictPlaces } from '../../hooks/useDistrictPlaces';
+import { mergeCities } from '../../utils/districtPlaces';
+import { normalizeIndianState } from '../../constants/indiaDistricts';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Input, Button } from '../../components';
 import { useAuth } from '../../hooks/useAuth';
@@ -42,6 +46,7 @@ export const Register = () => {
     country: 'India',
     countryCode: 'IN',
     state: 'Karnataka',
+    district: 'Bengaluru Urban',
     city: 'Bengaluru',
     localArea: 'Koramangala'
   });
@@ -66,8 +71,16 @@ export const Register = () => {
   const selectedCountryObj = DEFAULT_WORLDWIDE_LOCATIONS.find(c => c.countryName === locationData.country) || DEFAULT_WORLDWIDE_LOCATIONS[0];
   const availableRegions = selectedCountryObj?.regions || [];
   const selectedRegionObj = availableRegions.find(r => r.name === locationData.state) || availableRegions[0];
-  const availableCities = selectedRegionObj?.cities || [];
-  const selectedCityObj = availableCities.find(c => c.name === locationData.city) || availableCities[0];
+  const availableDistricts = selectedRegionObj?.districts || [];
+  const allRegionCities = selectedRegionObj?.cities || [];
+  // Cities are narrowed by the chosen district (cities without a district tag stay visible)
+  const catalogueCities = locationData.district
+    ? allRegionCities.filter(c => !c.district || c.district === locationData.district)
+    : allRegionCities;
+  // Official sub-districts + villages for the chosen district (loaded on demand)
+  const { subDistricts, towns } = useDistrictPlaces(locationData.state, locationData.district);
+  const availableCities = locationData.district ? mergeCities(catalogueCities, subDistricts, towns) : catalogueCities;
+  const selectedCityObj = availableCities.find(c => c.name === locationData.city);
   const availableLocalAreas = selectedCityObj?.localAreas || [];
 
   const handleCountryChange = (countryName) => {
@@ -80,10 +93,11 @@ export const Register = () => {
       country: cObj.countryName,
       countryCode: cObj.countryCode,
       state: firstRegion?.name || '',
+      district: firstCity?.district || '',
       city: firstCity?.name || '',
       localArea: firstArea
     });
-    setErrors(prev => ({ ...prev, country: '', state: '', city: '', localArea: '' }));
+    setErrors(prev => ({ ...prev, country: '', state: '', district: '', city: '', localArea: '' }));
   };
 
   const handleStateChange = (stateName) => {
@@ -94,19 +108,58 @@ export const Register = () => {
     setLocationData(prev => ({
       ...prev,
       state: stateName,
+      district: firstCity?.district || '',   // districts belong to a state, so reset on state change
       city: firstCity?.name || '',
       localArea: firstArea
     }));
-    setErrors(prev => ({ ...prev, state: '', city: '', localArea: '' }));
+    setErrors(prev => ({ ...prev, state: '', district: '', city: '', localArea: '' }));
+  };
+
+  // Fill every location field from a detected GPS location
+  const handleDetectedLocation = (loc) => {
+    const countryObj = DEFAULT_WORLDWIDE_LOCATIONS.find(l => l.countryName.toLowerCase() === (loc.country || '').toLowerCase());
+    if (!countryObj) {
+      setErrors(prev => ({ ...prev, country: `We don't support ${loc.country || 'your country'} yet. Please choose one from the list.` }));
+      return;
+    }
+    const wanted = normalizeIndianState(loc.state) || loc.state;
+    const regionObj = (countryObj.regions || []).find(r =>
+      r.name === loc.state || (normalizeIndianState(r.name) || r.name) === wanted
+    );
+    setLocationData({
+      country: countryObj.countryName,
+      countryCode: countryObj.countryCode,
+      state: regionObj?.name || loc.state || '',
+      district: loc.district || '',
+      city: loc.city || '',
+      localArea: loc.localArea || ''
+    });
+    setErrors(prev => ({ ...prev, country: '', state: '', district: '', city: '', localArea: '' }));
+  };
+
+  const handleDistrictChange = (districtName) => {
+    const districtCities = districtName
+      ? allRegionCities.filter(c => !c.district || c.district === districtName)
+      : allRegionCities;
+    const firstCity = districtCities[0];
+
+    setLocationData(prev => ({
+      ...prev,
+      district: districtName,
+      city: firstCity?.name || '',
+      localArea: firstCity?.localAreas?.[0]?.name || ''
+    }));
+    setErrors(prev => ({ ...prev, district: '', city: '', localArea: '' }));
   };
 
   const handleCityChange = (cityName) => {
-    const cObj = availableCities.find(c => c.name === cityName);
-    const firstArea = cObj?.localAreas?.[0]?.name || '';
+    const cObj = availableCities.find(c => c.name === cityName) || allRegionCities.find(c => c.name === cityName);
+    const firstArea = '';   // let the user pick (or skip) the local area
 
     setLocationData(prev => ({
       ...prev,
       city: cityName,
+      district: cObj?.district || prev.district,
       localArea: firstArea
     }));
     setErrors(prev => ({ ...prev, city: '', localArea: '' }));
@@ -133,7 +186,8 @@ export const Register = () => {
 
     if (!locationData.country) newErrors.country = 'Country is required';
     if (!locationData.state) newErrors.state = 'State / Region is required';
-    if (!locationData.city) newErrors.city = 'City / District is required';
+    if (availableDistricts.length > 0 && !locationData.district) newErrors.district = 'District is required';
+    if (!locationData.city.trim()) newErrors.city = 'City / Town is required';
 
     if (role === 'SELLER') {
       if (!formData.companyName.trim()) {
@@ -211,7 +265,8 @@ export const Register = () => {
           countryCode: locationData.countryCode,
           state: locationData.state,
           region: locationData.state,
-          city: locationData.city,
+          district: locationData.district,
+          city: locationData.city.trim(),
           localArea: locationData.localArea
         }
       });
@@ -418,6 +473,8 @@ export const Register = () => {
             <span className="text-[11px] text-[var(--text-muted)] font-medium">Mandatory</span>
           </div>
 
+          <UseMyLocationButton onDetected={handleDetectedLocation} />
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             {/* Country */}
             <div>
@@ -457,22 +514,66 @@ export const Register = () => {
               {errors.state && <p className="text-[11px] text-[var(--error)] mt-0.5">{errors.state}</p>}
             </div>
 
-            {/* City / District */}
+            {/* District (depends on selected state) */}
             <div>
               <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
-                City / District
+                District
               </label>
-              <select
-                value={locationData.city}
-                onChange={(e) => handleCityChange(e.target.value)}
-                className="w-full bg-[var(--bg-surface)] text-[var(--text-primary)] border border-[var(--border-primary)] rounded-xl px-3 py-2 text-xs sm:text-sm font-medium focus:outline-none focus:ring-1 focus:ring-[var(--button-primary)] cursor-pointer"
-              >
-                {availableCities.map(ct => (
-                  <option key={ct.slug || ct.name} value={ct.name}>
-                    {ct.name}
-                  </option>
-                ))}
-              </select>
+              {availableDistricts.length > 0 ? (
+                <select
+                  value={locationData.district}
+                  onChange={(e) => handleDistrictChange(e.target.value)}
+                  className="w-full bg-[var(--bg-surface)] text-[var(--text-primary)] border border-[var(--border-primary)] rounded-xl px-3 py-2 text-xs sm:text-sm font-medium focus:outline-none focus:ring-1 focus:ring-[var(--button-primary)] cursor-pointer"
+                >
+                  <option value="">Select district...</option>
+                  {availableDistricts.map(d => (
+                    <option key={d.slug || d.name} value={d.name}>
+                      {d.name}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  type="text"
+                  placeholder="e.g. District / County (optional)"
+                  value={locationData.district}
+                  onChange={(e) => setLocationData(prev => ({ ...prev, district: e.target.value }))}
+                  className="w-full bg-[var(--bg-surface)] text-[var(--text-primary)] border border-[var(--border-primary)] rounded-xl px-3 py-2 text-xs sm:text-sm font-medium focus:outline-none focus:ring-1 focus:ring-[var(--button-primary)]"
+                />
+              )}
+              {errors.district && <p className="text-[11px] text-[var(--error)] mt-0.5">{errors.district}</p>}
+            </div>
+
+            {/* City / Town */}
+            <div>
+              <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
+                City / Town
+              </label>
+              {availableCities.length > 0 ? (
+                <select
+                  value={locationData.city}
+                  onChange={(e) => handleCityChange(e.target.value)}
+                  className="w-full bg-[var(--bg-surface)] text-[var(--text-primary)] border border-[var(--border-primary)] rounded-xl px-3 py-2 text-xs sm:text-sm font-medium focus:outline-none focus:ring-1 focus:ring-[var(--button-primary)] cursor-pointer"
+                >
+                  <option value="">Select city / town…</option>
+                  {locationData.city && !availableCities.some(c => c.name === locationData.city) && (
+                    <option value={locationData.city}>{locationData.city}</option>
+                  )}
+                  {availableCities.map(ct => (
+                    <option key={ct.slug || ct.name} value={ct.name}>
+                      {ct.name}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  type="text"
+                  placeholder="Enter your city / town"
+                  value={locationData.city}
+                  onChange={(e) => { setLocationData(prev => ({ ...prev, city: e.target.value, localArea: '' })); setErrors(prev => ({ ...prev, city: '' })); }}
+                  className="w-full bg-[var(--bg-surface)] text-[var(--text-primary)] border border-[var(--border-primary)] rounded-xl px-3 py-2 text-xs sm:text-sm font-medium focus:outline-none focus:ring-1 focus:ring-[var(--button-primary)]"
+                />
+              )}
               {errors.city && <p className="text-[11px] text-[var(--error)] mt-0.5">{errors.city}</p>}
             </div>
 
@@ -487,6 +588,10 @@ export const Register = () => {
                   onChange={(e) => handleLocalAreaChange(e.target.value)}
                   className="w-full bg-[var(--bg-surface)] text-[var(--text-primary)] border border-[var(--border-primary)] rounded-xl px-3 py-2 text-xs sm:text-sm font-medium focus:outline-none focus:ring-1 focus:ring-[var(--button-primary)] cursor-pointer"
                 >
+                  <option value="">Select area / village (optional)</option>
+                  {locationData.localArea && !availableLocalAreas.some(a => a.name === locationData.localArea) && (
+                    <option value={locationData.localArea}>{locationData.localArea}</option>
+                  )}
                   {availableLocalAreas.map(la => (
                     <option key={la.slug || la.name} value={la.name}>
                       {la.name}

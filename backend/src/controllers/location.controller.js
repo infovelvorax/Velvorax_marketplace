@@ -33,6 +33,7 @@ export const getPopularCities = async (req, res) => {
               currency: loc.currency,
               currencySymbol: loc.currencySymbol,
               regionName: reg.name,
+              districtName: city.district || '',
               cityName: city.name,
               slug: city.slug
             });

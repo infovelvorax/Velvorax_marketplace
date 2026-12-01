@@ -22,8 +22,10 @@ export const registerUser = async (req, res) => {
       countryCode,
       state,
       region, 
+      district,
       city, 
       localArea,
+      location: locationBody,
       role, 
       category,
       sellerCategory, 
@@ -131,7 +133,14 @@ export const registerUser = async (req, res) => {
       panMasked = `XXXXX${cleanPan.slice(5, 9)}${cleanPan.slice(-1)}`;
     }
 
-    const effectiveState = state || region || '';
+    // The frontend sends a nested `location` object; older clients send flat fields. Accept both.
+    const loc = (locationBody && typeof locationBody === 'object') ? locationBody : {};
+    const effectiveCountry = loc.country || country || 'India';
+    const effectiveCountryCode = loc.countryCode || countryCode || (effectiveCountry === 'India' ? 'IN' : 'US');
+    const effectiveState = loc.state || loc.region || state || region || '';
+    const effectiveDistrict = String(loc.district || district || '').trim().slice(0, 100);
+    const effectiveCity = loc.city || city || '';
+    const effectiveLocalArea = loc.localArea || localArea || '';
     const initialCategory = normalizeCategorySlug(category || sellerCategory || DEFAULT_MARKETPLACE_CATEGORY);
 
     const user = await User.create({
@@ -167,12 +176,13 @@ export const registerUser = async (req, res) => {
         rejectionReason: ''
       },
       location: {
-        country: country || 'India',
-        countryCode: countryCode || (country === 'India' ? 'IN' : 'US'),
+        country: effectiveCountry,
+        countryCode: effectiveCountryCode,
         state: effectiveState,
         region: effectiveState,
-        city: city || '',
-        localArea: localArea || ''
+        district: effectiveDistrict,
+        city: effectiveCity,
+        localArea: effectiveLocalArea
       }
     });
 
