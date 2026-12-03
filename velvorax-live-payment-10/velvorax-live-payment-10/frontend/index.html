@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101010">
+  <title>VELVORAX | Secure ₹10 Payment</title>
+  <script src="https://checkout.razorpay.com/v1/checkout.js"></script>
+  <style>
+    *{box-sizing:border-box}
+    body{font-family:Arial,Helvetica,sans-serif;background:#f7f5ef;color:#171717;min-height:100vh;display:grid;place-items:center;margin:0;padding:20px}
+    main{width:min(440px,100%);padding:34px 28px;border:1px solid #b88a32;border-radius:20px;background:#fffdf8;text-align:center;box-shadow:0 16px 50px rgba(0,0,0,.08)}
+    .logo{width:116px;height:116px;object-fit:contain;margin:0 auto 12px;display:block}
+    h1{font-size:25px;letter-spacing:2px;margin:8px 0;color:#9a6e1f}
+    .subtitle{color:#555;margin:8px 0 22px}
+    .amount{font-size:44px;font-weight:700;margin:18px 0;color:#171717}
+    .secure{font-size:13px;color:#666;margin:0 0 22px}
+    button{background:#b88a32;color:#fff;border:0;padding:15px 24px;border-radius:9px;font-weight:700;font-size:16px;cursor:pointer;width:100%}
+    button:disabled{opacity:.6;cursor:wait}
+    #status{min-height:26px;line-height:1.5;overflow-wrap:anywhere;font-size:14px;margin:18px 0 0}
+    .footer{font-size:11px;color:#777;margin:18px 0 0}
+  </style>
+</head>
+<body>
+<main>
+  <img class="logo" src="/assets/velvorax-logo.png" alt="VELVORAX company logo">
+  <h1>VELVORAX</h1>
+  <p class="subtitle">Secure Online Payment</p>
+  <div class="amount">₹10.00</div>
+  <p class="secure">One-time payment · INR · Securely processed by Razorpay</p>
+  <button id="pay">Pay ₹10 Securely</button>
+  <p id="status" role="status" aria-live="polite"></p>
+  <p class="footer">VELVORAX Software Solutions</p>
+</main>
+<script>
+const button = document.getElementById('pay');
+const statusEl = document.getElementById('status');
+button.addEventListener('click', async () => {
+  if (typeof Razorpay === 'undefined') {
+    statusEl.textContent = 'Payment checkout could not load. Please refresh and try again.';
+    return;
+  }
+  button.disabled = true;
+  statusEl.textContent = 'Preparing secure payment…';
+  try {
+    const orderResponse = await fetch('/api/payment/create-order', {
+      method: 'POST', headers: {'Content-Type':'application/json'}, body: '{}'
+    });
+    const order = await orderResponse.json();
+    if (!orderResponse.ok || !order.success) throw new Error(order.message || 'Could not start payment.');
+
+    const checkout = new Razorpay({
+      key: order.keyId,
+      amount: order.amount,
+      currency: order.currency,
+      name: 'VELVORAX Software Solutions',
+      description: 'VELVORAX secure payment',
+      image: '/assets/velvorax-logo.png',
+      order_id: order.orderId,
+      theme: { color: '#b88a32' },
+      handler: async (payment) => {
+        statusEl.textContent = 'Confirming payment securely…';
+        try {
+          const verifyResponse = await fetch('/api/payment/verify', {
+            method: 'POST',
+            headers: {'Content-Type':'application/json'},
+            body: JSON.stringify(payment)
+          });
+          const result = await verifyResponse.json();
+          if (!verifyResponse.ok || !result.success) throw new Error(result.message || 'Payment confirmation failed.');
+          statusEl.textContent = `Payment successful. Reference: ${result.paymentId}`;
+        } catch (error) {
+          statusEl.textContent = `${error.message} Please contact VELVORAX with your payment reference.`;
+          button.disabled = false;
+        }
+      },
+      modal: {
+        ondismiss: () => {
+          statusEl.textContent = 'Payment window closed. No successful payment was confirmed.';
+          button.disabled = false;
+        }
+      }
+    });
+    checkout.on('payment.failed', (event) => {
+      statusEl.textContent = event.error?.description || 'Payment could not be completed.';
+      button.disabled = false;
+    });
+    checkout.open();
+  } catch (error) {
+    statusEl.textContent = error.message;
+    button.disabled = false;
+  }
+});
+</script>
+</body>
+</html>
